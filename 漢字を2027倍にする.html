@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文字の行列変換シミュレーション</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: system-ui, -apple-system, "Noto Sans JP", sans-serif; margin: 0; background: #f4f6fa; color: #172033; }
+  main { max-width: 1050px; margin: 28px auto; padding: 0 18px 36px; }
+  h1 { font-size: clamp(1.45rem, 3vw, 2rem); margin-bottom: 8px; }
+  .intro { color: #526078; margin-top: 0; }
+  .panel { background: white; border: 1px solid #e0e5ee; border-radius: 16px; padding: 18px; box-shadow: 0 5px 18px #24324a0b; }
+  .controls { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(4, minmax(110px, 1fr)); gap: 12px; align-items: end; }
+  label { display: block; font-weight: 650; font-size: .9rem; margin-bottom: 6px; }
+  input[type="text"], input[type="number"] { width: 100%; box-sizing: border-box; border: 1px solid #cbd3df; border-radius: 9px; padding: 10px; font: inherit; background: #fff; color: #172033; }
+  input[type="range"] { width: 100%; accent-color: #365fc4; }
+  .matrix-control { min-width: 0; }
+  .matrix-control input[type="number"] { margin-bottom: 5px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 15px; }
+  button { border: 0; border-radius: 9px; padding: 10px 15px; font: inherit; font-weight: 650; cursor: pointer; background: #2456bd; color: white; }
+  button.secondary { background: #e9eef8; color: #20385f; }
+  .views { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+  .view { min-width: 0; }
+  .view h2 { font-size: 1.05rem; margin: 0 0 8px; }
+  canvas { display: block; width: 100%; height: auto; background: #fff; border: 1px solid #dce2eb; border-radius: 12px; }
+  .formula { text-align: center; font-size: 1.1rem; margin: 17px 0 3px; font-weight: 650; }
+  .note { color: #5c687b; font-size: .9rem; line-height: 1.65; margin: 12px 2px 0; }
+  .status { font-size: .9rem; color: #40516d; margin-top: 8px; min-height: 1.3em; }
+  @media (max-width: 760px) {
+    .controls { grid-template-columns: 1fr 1fr; }
+    .controls .text-control { grid-column: 1 / -1; }
+    .views { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>文字の行列変換シミュレーション</h1>
+  <p class="intro">文字を入力し、行列の成分を変えて、文字の形がどう変化するか観察してみましょう。</p>
+
+  <section class="panel">
+    <div class="controls">
+      <div class="text-control">
+        <label for="word">変換する文字</label>
+        <input id="word" type="text" value="新春" maxlength="8" autocomplete="off">
+      </div>
+      <div class="matrix-control">
+        <label for="a">a（左上）</label>
+        <input id="a" type="number" value="2" step="0.1">
+        <input id="ar" type="range" min="-5" max="8" step="0.1" value="2">
+      </div>
+      <div class="matrix-control">
+        <label for="b">b（右上）</label>
+        <input id="b" type="number" value="0" step="0.1">
+        <input id="br" type="range" min="-8" max="8" step="0.1" value="0">
+      </div>
+      <div class="matrix-control">
+        <label for="c">c（左下）</label>
+        <input id="c" type="number" value="2" step="0.1">
+        <input id="cr" type="range" min="-8" max="8" step="0.1" value="2">
+      </div>
+      <div class="matrix-control">
+        <label for="d">d（右下）</label>
+        <input id="d" type="number" value="7" step="0.1">
+        <input id="dr" type="range" min="-8" max="8" step="0.1" value="7">
+      </div>
+    </div>
+    <div class="formula" id="formula">[ x' ]   [ 2　0 ] [ x ]<br>[ y' ] = [ 2　7 ] [ y ]</div>
+    <div class="actions">
+      <button id="reset">初期設定に戻す</button>
+      <button class="secondary" id="identity">単位行列にする</button>
+      <button class="secondary" id="flip">左右反転を試す</button>
+    </div>
+    <div class="status" id="status" aria-live="polite"></div>
+  </section>
+
+  <section class="views">
+    <div class="view">
+      <h2>変換前</h2>
+      <canvas id="before" width="520" height="390"></canvas>
+    </div>
+    <div class="view">
+      <h2>変換後</h2>
+      <canvas id="after" width="520" height="390"></canvas>
+    </div>
+  </section>
+  <p class="note">
+    各画素の位置を座標ベクトル (x, y) とみなし、
+    x' = ax + by、y' = cx + dy によって移動させています。
+    文字は点の集まりとして描画しているため、拡大率や変換の大きさによって点の粗さが見えることがあります。
+    表示上は数学の通常の座標系（右向きが x の正、上向きが y の正）を使っています。
+  </p>
+</main>
+<script>
+const ids = ["a","b","c","d"];
+const canvases = [document.getElementById("before"), document.getElementById("after")];
+const ctxs = canvases.map(c => c.getContext("2d"));
+const word = document.getElementById("word");
+
+function readMatrix() {
+  return ids.map(id => {
+    const v = Number(document.getElementById(id).value);
+    return Number.isFinite(v) ? v : 0;
+  });
+}
+function drawAxes(ctx, w, h) {
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle = "#e8edf4";
+  ctx.lineWidth = 1;
+  for (let x=20; x<w; x+=25) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,h); ctx.stroke(); }
+  for (let y=20; y<h; y+=25) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
+  ctx.strokeStyle = "#9aa8ba";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(w/2,8); ctx.lineTo(w/2,h-8); ctx.moveTo(8,h/2); ctx.lineTo(w-8,h/2); ctx.stroke();
+}
+function getSourcePoints(text) {
+  const off = document.createElement("canvas");
+  off.width = 800; off.height = 240;
+  const c = off.getContext("2d");
+  c.clearRect(0,0,off.width,off.height);
+  c.fillStyle = "#000";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  let size = Math.min(150, 650 / Math.max(1, [...text].length));
+  c.font = `bold ${size}px "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif`;
+  c.fillText(text || "文字を入力", 400, 120);
+  const data = c.getImageData(0,0,off.width,off.height).data;
+  const pts = [];
+  // 抽出間隔を2画素にして軽量化
+  for (let y=0; y<off.height; y+=2) {
+    for (let x=0; x<off.width; x+=2) {
+      const i=(y*off.width+x)*4;
+      if (data[i+3] > 80 && data[i] < 100) pts.push([x-400, 120-y]);
+    }
+  }
+  return pts;
+}
+function render() {
+  const [a,b,c,d] = readMatrix();
+  const text = word.value.trim() || "文字を入力";
+  const pts = getSourcePoints(text);
+  const w=520, h=390, scale=0.72;
+  drawAxes(ctxs[0],w,h);
+  drawAxes(ctxs[1],w,h);
+
+  // 変換前
+  ctxs[0].fillStyle="#172033";
+  for (const [x,y] of pts) {
+    ctxs[0].fillRect(w/2+x*scale, h/2-y*scale, 2, 2);
+  }
+
+  // 変換後。画面に収まるよう、変換後の点群に共通の表示倍率を適用
+  const transformed = pts.map(([x,y]) => [a*x+b*y, c*x+d*y]);
+  let maxAbs = 1;
+  for (const [x,y] of transformed) maxAbs = Math.max(maxAbs, Math.abs(x), Math.abs(y));
+  const fit = Math.min(0.72, 165/maxAbs);
+  ctxs[1].fillStyle="#2456bd";
+  for (const [x,y] of transformed) {
+    ctxs[1].fillRect(w/2+x*fit, h/2-y*fit, 2, 2);
+  }
+
+  document.getElementById("formula").innerHTML =
+    `[ x′ ]　 [ ${a}　${b} ] [ x ]<br>[ y′ ] = [ ${c}　${d} ] [ y ]`;
+  const det = a*d-b*c;
+  document.getElementById("status").textContent =
+    `行列式 det(A) = ${Number(det.toFixed(4))}　／　変換後の点の数：${transformed.length.toLocaleString()}点`;
+}
+ids.forEach(id => {
+  const number = document.getElementById(id);
+  const range = document.getElementById(id+"r");
+  number.addEventListener("input", () => {
+    range.value = number.value;
+    render();
+  });
+  range.addEventListener("input", () => {
+    number.value = range.value;
+    render();
+  });
+});
+word.addEventListener("input", render);
+document.getElementById("reset").addEventListener("click", () => {
+  [2,0,2,7].forEach((v,i) => {
+    document.getElementById(ids[i]).value=v;
+    document.getElementById(ids[i]+"r").value=v;
+  });
+  word.value="新春";
+  render();
+});
+document.getElementById("identity").addEventListener("click", () => {
+  [1,0,0,1].forEach((v,i) => {
+    document.getElementById(ids[i]).value=v;
+    document.getElementById(ids[i]+"r").value=v;
+  });
+  render();
+});
+document.getElementById("flip").addEventListener("click", () => {
+  [-1,0,0,1].forEach((v,i) => {
+    document.getElementById(ids[i]).value=v;
+    document.getElementById(ids[i]+"r").value=v;
+  });
+  render();
+});
+render();
+</script>
+</body>
+</html>
